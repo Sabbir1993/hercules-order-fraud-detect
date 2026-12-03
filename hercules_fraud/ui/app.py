@@ -236,7 +236,9 @@ with tabs[1]:
             m4.markdown(card("Model", result["model_version"], "scoring engine"), unsafe_allow_html=True)
             st.progress(min(float(result["risk_score"]), 1.0))
             st.markdown(f"<div class='note'>Shadow mode: {result['shadow_mode']} · "
-                        f"model {escape(result['model_version'])}</div>", unsafe_allow_html=True)
+                        f"model {escape(result['model_version'])} · "
+                        f"model score {result.get('model_score', 0):.3f} · "
+                        f"rule score {result.get('rule_score', 0):.3f}</div>", unsafe_allow_html=True)
             st.markdown('<div class="sec-title">Reason codes</div>', unsafe_allow_html=True)
             st.dataframe(reason_frame(result["reasons"]), hide_index=True, width="stretch")
             if show_features:
@@ -651,7 +653,10 @@ with tabs[4]:
                 "RSS MB": round((memory.rss if memory else 0) / 2**20, 1),
                 "started": datetime.fromtimestamp(info.get("create_time") or 0).strftime("%H:%M:%S"),
             })
-        st.dataframe(pd.DataFrame(procs), hide_index=True, width="stretch") if procs else st.info("No engines running")
+        if procs:
+            st.dataframe(pd.DataFrame(procs), hide_index=True, width="stretch")
+        else:
+            st.info("No engines running")
 
     live_panel()
 

@@ -92,7 +92,7 @@ def _rule_reasons(features: dict, context: dict, r) -> list[dict]:
     return out
 
 
-def _merge_reasons(rules: list[dict], model_reasons: list[dict]) -> list[dict]:
+def _merge_reasons(rules: list[dict], model_reasons: list[dict], features: dict) -> list[dict]:
     merged = {r["code"]: dict(r) for r in rules}
     for item in model_reasons:
         if item["contribution"] <= 0:
@@ -100,7 +100,7 @@ def _merge_reasons(rules: list[dict], model_reasons: list[dict]) -> list[dict]:
         code, template = FEATURE_REASON.get(
             item["feature"], ("MODEL_SIGNAL", "Model signal: " + item["feature"]))
         try:
-            detail = template.format(v=item["contribution"])
+            detail = template.format(v=features.get(item["feature"], 0))
         except (KeyError, IndexError, ValueError):
             detail = template
         if code not in merged:
@@ -124,17 +124,22 @@ def check_order(payload: dict, context: dict, include_features: bool = False) ->
     frame = pd.DataFrame([features])[FEATURE_COLUMNS]
     rules = _rule_reasons(features, context, r)
 
+    rule_score = min(1.0, sum(x["weight"] for x in rules))
     if settings.model_path.exists():
         artifact = load_artifact()
         model = artifact["model"]
-        score = float(model.predict(frame, num_iteration=model.best_iteration)[0])
+        model_score = float(model.predict(frame, num_iteration=model.best_iteration)[0])
         model_reasons = explain(frame, artifact)
         version, flag_threshold = artifact["version"], float(artifact["threshold"])
     else:
-        score = min(1.0, sum(x["weight"] for x in rules))
+        model_score = 0.0
         model_reasons, version, flag_threshold = [], "rules-only", settings.threshold_flag
 
-    reasons = _merge_reasons(rules, model_reasons)
+    # Hard signals (impossible travel, shared IP, geo outlier) must be able to flag
+    # even when the weakly-labelled model predicts a low no-sale probability.
+    score = max(model_score, rule_score)
+
+    reasons = _merge_reasons(rules, model_reasons, features)
     block_threshold = settings.threshold_block
     if settings.shadow_mode:
         decision = "ALLOW"
@@ -156,6 +161,8 @@ def check_order(payload: dict, context: dict, include_features: bool = False) ->
         "decision": decision,
         "would_be": would_be,
         "risk_score": round(score, 4),
+        "model_score": round(model_score, 4),
+        "rule_score": round(rule_score, 4),
         "risk_band": "high" if score >= 0.75 else ("medium" if score >= flag_threshold else "low"),
         "reasons": reasons,
         "model_version": version,
